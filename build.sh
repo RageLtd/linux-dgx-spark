@@ -23,6 +23,13 @@ CACHE_DIR="${REPO_DIR}/cache"
 FORCE=""
 PAGESIZE="4k"
 
+source "${REPO_DIR}/configs/version.env"
+LAUNCHPAD_PKG="linux-nvidia-${_kver_series}"
+SOURCE_VER="${_kernelver}-${_ubuntupkg}"
+ORIG_TAR="${LAUNCHPAD_PKG}_${_kernelver}.orig.tar.gz"
+DIFF_GZ="${LAUNCHPAD_PKG}_${SOURCE_VER}.diff.gz"
+LAUNCHPAD_BASE="https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/${LAUNCHPAD_PKG}/${SOURCE_VER}"
+
 # Parse flags
 while getopts "fp:" opt; do
   case "$opt" in
@@ -66,75 +73,20 @@ docker_run() {
 download_sources() {
   mkdir -p "$CACHE_DIR"
 
-  # 1. Clone nixos-dgx-spark (if not already cached)
-  if [[ ! -d "${CACHE_DIR}/nixos-dgx-spark" ]]; then
-    log "Cloning nixos-dgx-spark..."
-    git clone --depth=1 https://github.com/graham33/nixos-dgx-spark "${CACHE_DIR}/nixos-dgx-spark"
+  log "NVIDIA source: ${LAUNCHPAD_PKG} ${SOURCE_VER}"
+
+  if [[ ! -f "${CACHE_DIR}/${ORIG_TAR}" ]]; then
+    log "Downloading ${ORIG_TAR}..."
+    curl -fL --retry 3 --retry-delay 5 -o "${CACHE_DIR}/${ORIG_TAR}" "${LAUNCHPAD_BASE}/${ORIG_TAR}"
   else
-    log "Using cached nixos-dgx-spark (delete cache/nixos-dgx-spark to refresh)"
+    log "Using cached ${ORIG_TAR}"
   fi
 
-  # 2. Find the config and extract version info
-  local nix_config
-  nix_config=$(find "${CACHE_DIR}/nixos-dgx-spark/kernel-configs" \
-    \( -name "nvidia-dgx-spark-*.config" -o -name "nvidia-dgx-spark-*.nix" \) \
-    | sort -V | tail -1)
-
-  if [[ -z "$nix_config" ]]; then
-    die "Could not find kernel config in nixos-dgx-spark/kernel-configs/"
-  fi
-  log "Found NixOS config: $(basename "$nix_config")"
-
-  local _basename _stripped
-  _basename=$(basename "$nix_config")
-  _stripped="${_basename#nvidia-dgx-spark-}"
-  local kver_full="${_stripped%.*}"
-  local kver_series="${kver_full%.*}"
-  local launchpad_pkg="linux-nvidia-${kver_series}"
-
-  log "Kernel version: ${kver_full}, Launchpad package: ${launchpad_pkg}"
-
-  # 3. Query Launchpad API
-  log "Querying Launchpad for latest published source version..."
-  local lp_api="https://api.launchpad.net/1.0/ubuntu/+archive/primary"
-  lp_api="${lp_api}?ws.op=getPublishedSources"
-  lp_api="${lp_api}&source_name=${launchpad_pkg}"
-  lp_api="${lp_api}&exact_match=true"
-  lp_api="${lp_api}&order_by_date=true"
-  lp_api="${lp_api}&ws.size=1"
-
-  local lp_json
-  lp_json=$(curl -fL --retry 3 --retry-delay 5 --max-time 60 "$lp_api")
-  [[ -z "$lp_json" ]] && die "Empty response from Launchpad API"
-
-  local pkg_version
-  pkg_version=$(echo "$lp_json" \
-    | grep -o '"source_package_version": "[^"]*"' \
-    | head -1 \
-    | sed 's/"source_package_version": "//; s/"//') || true
-  [[ -z "$pkg_version" ]] && die "Could not parse source_package_version from Launchpad"
-
-  local kernel_ver="${pkg_version%%-*}"
-  local ubuntu_pkg="${pkg_version##*-}"
-  log "Launchpad version: ${pkg_version} (kernel=${kernel_ver}, ubuntu=${ubuntu_pkg})"
-
-  # 4. Download orig tarball + diff
-  local orig_tar="${launchpad_pkg}_${kernel_ver}.orig.tar.gz"
-  local diff_gz="${launchpad_pkg}_${kernel_ver}-${ubuntu_pkg}.diff.gz"
-  local base_url="https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/${launchpad_pkg}/${pkg_version}"
-
-  if [[ ! -f "${CACHE_DIR}/${orig_tar}" ]]; then
-    log "Downloading ${orig_tar}..."
-    curl -fL --retry 3 --retry-delay 5 -o "${CACHE_DIR}/${orig_tar}" "${base_url}/${orig_tar}"
+  if [[ ! -f "${CACHE_DIR}/${DIFF_GZ}" ]]; then
+    log "Downloading ${DIFF_GZ}..."
+    curl -fL --retry 3 --retry-delay 5 -o "${CACHE_DIR}/${DIFF_GZ}" "${LAUNCHPAD_BASE}/${DIFF_GZ}"
   else
-    log "Using cached ${orig_tar}"
-  fi
-
-  if [[ ! -f "${CACHE_DIR}/${diff_gz}" ]]; then
-    log "Downloading ${diff_gz}..."
-    curl -fL --retry 3 --retry-delay 5 -o "${CACHE_DIR}/${diff_gz}" "${base_url}/${diff_gz}"
-  else
-    log "Using cached ${diff_gz}"
+    log "Using cached ${DIFF_GZ}"
   fi
 
   log "All sources ready in cache/"
@@ -146,20 +98,23 @@ build_container() {
 }
 
 gen_config() {
-  if [[ ! -d "${CACHE_DIR}/nixos-dgx-spark" ]]; then
+  if [[ ! -f "${CACHE_DIR}/${ORIG_TAR}" || ! -f "${CACHE_DIR}/${DIFF_GZ}" ]]; then
     die "cache/ not populated — run './build.sh download' first"
   fi
-  log "Generating kernel config (configs/config.aarch64)..."
+  log "Generating kernel configs from NVIDIA annotations..."
   docker_run "
+    set -e
     bash ./scripts/gen-config.sh --cache-dir /build/cache
-    chown \${HOST_UID}:\${HOST_GID} /build/configs/config.aarch64 /build/configs/version.env 2>/dev/null || true
+    chown \${HOST_UID}:\${HOST_GID} /build/configs/config.aarch64 /build/configs/config.aarch64-64k 2>/dev/null || true
   "
-  log "Config written to configs/config.aarch64"
+  log "Configs written to configs/config.aarch64 and configs/config.aarch64-64k"
 }
 
 build_packages() {
-  if [[ ! -f "${REPO_DIR}/configs/config.aarch64" ]]; then
-    die "configs/config.aarch64 not found — run './build.sh config' first"
+  local _config="${REPO_DIR}/configs/config.aarch64"
+  [[ "$PAGESIZE" == "64k" ]] && _config="${REPO_DIR}/configs/config.aarch64-64k"
+  if [[ ! -f "$_config" ]]; then
+    die "${_config} not found — run './build.sh config' first"
   fi
 
   # Source version metadata to locate the source tree
@@ -171,17 +126,33 @@ build_packages() {
   [[ "$PAGESIZE" == "64k" ]] && _pagesuffix="-64k"
   local _pkgbase="linux-dgx-spark${_pagesuffix}"
   local _prepared="/tmp/makepkg/${_pkgbase}/src/${_srcver}/version"
+  local _config_container="/build/configs/config.aarch64"
+  [[ "$PAGESIZE" == "64k" ]] && _config_container="/build/configs/config.aarch64-64k"
+  local _prepare_inputs="${_config_container} /build/configs/version.env /build/PKGBUILD /build/scripts/config-overrides.sh /build/patches"
+  local _patch
+  for _patch in "${REPO_DIR}"/patches/*.patch; do
+    [[ -f "$_patch" ]] || continue
+    _prepare_inputs="${_prepare_inputs} /build/patches/${_patch##*/}"
+  done
 
   # SRCDEST: keep downloaded sources on the bind mount (cache-friendly, no re-download)
   # BUILDDIR: extract + compile on container-local ext4 (case-sensitive — macOS
   # can't handle xt_HL.c vs xt_hl.c coexisting in the same directory)
   #
-  # If the source tree is already prepared (version file exists from a previous
-  # prepare()), skip extraction with -e for fast incremental rebuilds.
+  # If the source tree is already prepared and the config/build inputs are
+  # unchanged, skip extraction with -e for fast incremental rebuilds.
   # To force a clean build: docker volume rm dgx-spark-builddir
   docker_run "
+    set -e
     sudo chown -R builder:builder /build /tmp/makepkg
-    if [[ -f ${_prepared} ]]; then
+    _needs_prepare=0
+    for _input in ${_prepare_inputs}; do
+      if [[ \${_input} -nt ${_prepared} ]]; then
+        _needs_prepare=1
+        break
+      fi
+    done
+    if [[ -f ${_prepared} && \${_needs_prepare} -eq 0 ]]; then
       echo '==> Source tree already prepared, incremental build (-e)'
       SRCDEST=/build/cache BUILDDIR=/tmp/makepkg makepkg -e -s --noconfirm ${FORCE}
     else

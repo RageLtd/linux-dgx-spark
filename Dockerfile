@@ -27,11 +27,11 @@ RUN pacman-key --init && \
     pacman -S --noconfirm --needed base-devel
 
 # Kernel build dependencies + tooling
-# Note: bun is AUR-only, installed separately below via official install script
 RUN pacman -S --noconfirm --needed \
       bc \
       cpio \
       curl \
+      diffutils \
       gettext \
       git \
       libelf \
@@ -49,13 +49,7 @@ RUN pacman -S --noconfirm --needed \
 RUN useradd -m -G wheel builder && \
     echo '%wheel ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers
 
-# Install bun as the builder user via the official install script
 USER builder
-RUN curl -fsSL https://bun.sh/install | bash
-
-# Make bun available on PATH for subsequent RUN steps and interactive shells
-ENV PATH="/home/builder/.bun/bin:${PATH}"
-
 WORKDIR /build
 
 CMD ["bash"]

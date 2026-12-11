@@ -4,6 +4,18 @@ History of what was built, bugs hit, and what still needs verification.
 
 ---
 
+## 2026-12-10 update
+
+- Pinned `linux-nvidia-7.3` source package `7.3.0-1003.3~26.04.1`.
+- Config now comes directly from NVIDIA's Debian annotations, with separate
+  4K and 64K outputs. The NixOS config delta and Bun parser are no longer
+  build dependencies; the NixOS project remains credited in the README as
+  the inspiration for this work.
+- The sections below describe the earlier 6.17 implementation and are kept
+  as build history.
+
+---
+
 ## What was built
 
 ### Goal
@@ -25,21 +37,19 @@ annotations from their Debian package.
 | `build.sh` | End-to-end build script (container + config + packages) |
 | `PKGBUILD` | Arch kernel package definition |
 | `Dockerfile` | Native aarch64 Arch build environment (for Apple Silicon) |
-| `scripts/gen-config.sh` | Generates `configs/config.aarch64` and `configs/version.env` from upstream sources |
-| `scripts/apply-nix-config.ts` | Bun/TypeScript — parses NixOS config delta, applies it via `scripts/config` |
-| `configs/` | Output directory for the generated kernel config and version metadata |
+| `scripts/gen-config.sh` | Generates 4K and 64K configs from NVIDIA's Debian annotations |
+| `scripts/config-overrides.sh` | Applies Arch/archiso and DGX Spark options on top of NVIDIA's config |
+| `configs/` | Generated kernel configs and the pinned source version metadata |
 | `patches/` | Optional local patches applied in `prepare()` |
 
 ### How `gen-config.sh` works
 
-1. Clones `nixos-dgx-spark` (depth=1) to read NVIDIA's validated config delta
-2. Extracts the kernel series from the config filename (e.g. `nvidia-dgx-spark-6.17.1.nix` → series `6.17`)
-3. Queries the Launchpad API (`getPublishedSources`) to find the latest published version of `linux-nvidia-6.17`
-4. Downloads the orig tarball + Debian diff from Launchpad
-5. Applies the Debian patch series with `patch -Np1`
-6. Runs `make ARCH=arm64 defconfig` as the baseline
-7. Calls `apply-nix-config.ts` to apply the NixOS config delta via the kernel's own `scripts/config`
-8. Runs `make ARCH=arm64 olddefconfig` to resolve any remaining dependencies
+1. Reads the pinned source package version from `configs/version.env`
+2. Extracts the pre-downloaded orig tarball from `cache/`
+3. Applies the Debian diff from Launchpad
+4. Exports the `nvidia` and `nvidia-64k` flavours from NVIDIA's Debian annotations
+5. Applies the Arch/archiso and DGX Spark overrides via the kernel's own `scripts/config`
+6. Runs `make ARCH=arm64 olddefconfig` to resolve any remaining dependencies
 
 ### Why a native aarch64 container
 

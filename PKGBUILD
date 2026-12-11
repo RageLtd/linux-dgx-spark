@@ -3,19 +3,18 @@
 #
 # Kernel for NVIDIA DGX Spark (GB10 Grace-Blackwell)
 # Sources NVIDIA's custom kernel from Launchpad
-# Config derived from NVIDIA's Debian annotations, cross-referenced
-# against the nixos-dgx-spark project.
+# Config derived from NVIDIA's Debian annotations.
 #
 # Build in a native aarch64 environment (e.g. Apple Silicon container).
 # Run scripts/gen-config.sh first to generate configs/config.aarch64.
 
-# Source version metadata written by gen-config.sh
+# Pinned source version metadata.
 # Provides: _kernelver, _ubuntupkg, _kver_series
 _version_env="${startdir:-$(pwd)}/configs/version.env"
 if [[ -f "$_version_env" ]]; then
   source "$_version_env"
 else
-  echo "ERROR: configs/version.env not found — run scripts/gen-config.sh first" >&2
+  echo "ERROR: configs/version.env is missing — restore the pinned source metadata from git" >&2
   exit 1
 fi
 
@@ -32,6 +31,7 @@ esac
 pkgbase=linux-dgx-spark${_pagesuffix}
 pkgname=("${pkgbase}" "${pkgbase}-headers")
 pkgver=${_kernelver}.${_ubuntupkg//./_}
+pkgver=${pkgver//\~/_}
 pkgrel=1
 pkgdesc="Linux kernel for NVIDIA DGX Spark (GB10 Grace-Blackwell)${_pagesuffix:+ (64K pages)}"
 arch=('aarch64')
@@ -40,8 +40,10 @@ license=('GPL2')
 makedepends=(
   'bc'
   'cpio'
+  'diffutils'
   'gettext'
   'libelf'
+  'openssl'
   'pahole'
   'perl'
   'python'
@@ -64,19 +66,23 @@ source=(
   "${_launchpad_base}/${_orig}"
   "${_launchpad_base}/${_diff}"
 )
-sha256sums=('SKIP' 'SKIP')
+sha256sums=(
+  'f8d82362396a3a7373c3f6c2ae601e2fcc3d7ed81e03e6e10c76c648a4b52ed0'
+  'dbce5f73e6a602d516afd099f2adac20ac6fa1db0e07b4124685d8f8094160c3'
+)
 
 prepare() {
-  # Ensure the config was generated before building
-  if [[ ! -f "${startdir}/configs/config.aarch64" ]]; then
-    error "Missing configs/config.aarch64 - run scripts/gen-config.sh first"
+  local _config="${startdir}/configs/config.aarch64"
+  [[ "$_pagesize" == "64k" ]] && _config="${startdir}/configs/config.aarch64-64k"
+  if [[ ! -f "$_config" ]]; then
+    error "Missing ${_config} - run scripts/gen-config.sh first"
     exit 1
   fi
 
   cd "${srcdir}/${_srcname}"
 
   # Apply the Ubuntu/NVIDIA debian patch series
-  # The diff creates new files that may already exist in the upstream 6.17
+  # The diff creates new files that may already exist in the upstream
   # tarball (e.g. pinctrl-mt8901.c, version_signature.c were merged upstream
   # but the Ubuntu diff still carries them). Remove such files first so the
   # diff can recreate them cleanly instead of appending duplicate content.
@@ -96,7 +102,10 @@ prepare() {
       done || true
 
   echo "Applying Ubuntu NVIDIA kernel patches..."
-  patch -Np1 --forward < "$_difffile" || true
+  if ! patch -Np1 --forward < "$_difffile"; then
+    error "Failed to apply the Ubuntu NVIDIA kernel patches"
+    exit 1
+  fi
 
   # Apply any DGX Spark specific patches from this repo
   local patchdir="${startdir}/patches"
@@ -108,48 +117,22 @@ prepare() {
     done
   fi
 
-  # Install our assembled kernel config
-  cp "${startdir}/configs/config.aarch64" .config
+  # Install the config generated from NVIDIA's annotations.
+  cp "$_config" .config
+  source "${startdir}/scripts/config-overrides.sh"
+  apply_arch_config
 
   # Set the local version string
   echo "-dgx-spark${_pagesuffix}" > localversion.10-pkgname
 
-  # Sync config with current kernel source
   make olddefconfig
 
-  # DGX Spark overrides: match stock DGX OS kernel config for display.
-  # Build DRM + simpledrm as built-in so framebuffer console works
-  # immediately at boot without initramfs module loading.
-  scripts/config --enable DRM
-  scripts/config --enable DRM_SIMPLEDRM
-  scripts/config --enable SYSFB_SIMPLEFB
-  scripts/config --enable FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER
-  # Filesystems needed for archiso live boot
-  scripts/config --module ISO9660_FS
-  scripts/config --enable SQUASHFS_XZ
-  scripts/config --enable SQUASHFS_LZO
-  scripts/config --enable SQUASHFS_ZSTD
-  # Device-mapper: archiso hook requires dm-snapshot for overlay setup
-  scripts/config --module DM_SNAPSHOT
-  # USB: UAS for modern USB 3.0 drives
-  scripts/config --module USB_UAS
-  # Onboard MT7925 WiFi 7 chip — missing from the nixos-dgx-spark delta;
-  # Red Hat's nvidia-gb10 kernel enables it and backports mt7925 fixes
-  # (already present in the Ubuntu diff). Firmware ships in linux-firmware.
-  scripts/config --module MT7925E
-  # ConnectX-7 PCIe hotplug (NVIDIA SAUCE driver, Mediatek root port) —
-  # enabled as a module in Red Hat's nvidia-gb10 config.
-  scripts/config --module MTK_PCIE_HOTPLUG
-  if [[ "$_pagesize" == "64k" ]]; then
-    # 64K granule — same choice RHEL ships as kernel-64k for GB10.
-    # VA/PA bits stay at 48, valid for the 64K granule.
-    scripts/config --disable ARM64_4K_PAGES
-    scripts/config --enable ARM64_64K_PAGES
-  fi
-  make olddefconfig
-
-  # Verify critical overrides survived olddefconfig
-  local _required=(DRM_SIMPLEDRM ISO9660_FS SQUASHFS_XZ MT7925E MTK_PCIE_HOTPLUG)
+  # Verify critical settings survived olddefconfig.
+  local _required=(
+    DRM_SIMPLEDRM ISO9660_FS SQUASHFS_XZ
+    MT7925E MTK_PCIE_HOTPLUG R8127
+    ACPI_CPPC_CPUFREQ PINCTRL_MT8901 NVIDIA_FFA_EC
+  )
   [[ "$_pagesize" == "64k" ]] && _required+=(ARM64_64K_PAGES)
   for opt in "${_required[@]}"; do
     if ! grep -q "CONFIG_${opt}=[ym]" .config; then
@@ -157,8 +140,12 @@ prepare() {
       exit 1
     fi
   done
+  if grep -q '^CONFIG_KEXEC_HANDOVER_ENABLE_DEFAULT=y' .config; then
+    error "KEXEC_HANDOVER_ENABLE_DEFAULT must stay disabled"
+    exit 1
+  fi
 
-  diff -u "${startdir}/configs/config.aarch64" .config || :
+  diff -u "$_config" .config || :
 
   # Write version file for packaging (used by $(<version) in package functions)
   make -s kernelrelease > version
@@ -203,7 +190,13 @@ _package() {
 
 _package-headers() {
   pkgdesc="Headers and scripts for building modules for the ${pkgdesc} kernel"
-  depends=("${pkgbase}=${pkgver}")
+  depends=(
+    "${pkgbase}=${pkgver}-${pkgrel}"
+    'libelf'
+    'pahole'
+    'zlib'
+    'zstd'
+  )
   provides=("linux-headers=${pkgver}")
 
   cd "${srcdir}/${_srcname}"
@@ -222,6 +215,11 @@ _package-headers() {
   cp -t "${builddir}/arch/arm64" -a arch/arm64/include
   install -Dt "${builddir}/arch/arm64/kernel" -m644 \
     arch/arm64/kernel/asm-offsets.s
+
+  if [[ -f tools/bpf/resolve_btfids/resolve_btfids ]]; then
+    install -Dt "${builddir}/tools/bpf/resolve_btfids" -m755 \
+      tools/bpf/resolve_btfids/resolve_btfids
+  fi
 
   install -Dt "${builddir}/drivers/md" -m644 drivers/md/*.h
   install -Dt "${builddir}/net/mac80211" -m644 net/mac80211/*.h

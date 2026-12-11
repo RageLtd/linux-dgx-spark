@@ -1,14 +1,16 @@
 pkgbase = linux-dgx-spark
 	pkgdesc = Linux kernel for NVIDIA DGX Spark (GB10 Grace-Blackwell)
-	pkgver = 6.17.0.1012_12
+	pkgver = 7.3.0.1003_3_26_04_1
 	pkgrel = 1
-	url = https://launchpad.net/ubuntu/+source/linux-nvidia-6.17
+	url = https://launchpad.net/ubuntu/+source/linux-nvidia-7.3
 	arch = aarch64
 	license = GPL2
 	makedepends = bc
 	makedepends = cpio
+	makedepends = diffutils
 	makedepends = gettext
 	makedepends = libelf
+	makedepends = openssl
 	makedepends = pahole
 	makedepends = perl
 	makedepends = python
@@ -16,10 +18,10 @@ pkgbase = linux-dgx-spark
 	makedepends = xz
 	makedepends = zstd
 	options = !strip
-	source = https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/linux-nvidia-6.17/6.17.0-1012.12/linux-nvidia-6.17_6.17.0.orig.tar.gz
-	source = https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/linux-nvidia-6.17/6.17.0-1012.12/linux-nvidia-6.17_6.17.0-1012.12.diff.gz
-	sha256sums = SKIP
-	sha256sums = SKIP
+	source = https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/linux-nvidia-7.3/7.3.0-1003.3~26.04.1/linux-nvidia-7.3_7.3.0.orig.tar.gz
+	source = https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/linux-nvidia-7.3/7.3.0-1003.3~26.04.1/linux-nvidia-7.3_7.3.0-1003.3~26.04.1.diff.gz
+	sha256sums = f8d82362396a3a7373c3f6c2ae601e2fcc3d7ed81e03e6e10c76c648a4b52ed0
+	sha256sums = dbce5f73e6a602d516afd099f2adac20ac6fa1db0e07b4124685d8f8094160c3
 
 pkgname = linux-dgx-spark
 	pkgdesc = The Linux kernel for NVIDIA DGX Spark (GB10 Grace-Blackwell) kernel and modules
@@ -28,9 +30,13 @@ pkgname = linux-dgx-spark
 	depends = initramfs
 	optdepends = wireless-regdb: to set the correct wireless channels of your country
 	optdepends = linux-firmware: firmware images needed for some devices
-	provides = linux=6.17.0.1012_12
+	provides = linux=7.3.0.1003_3_26_04_1
 
 pkgname = linux-dgx-spark-headers
 	pkgdesc = Headers and scripts for building modules for the Linux kernel for NVIDIA DGX Spark (GB10 Grace-Blackwell) kernel
-	depends = linux-dgx-spark=6.17.0.1012_12
-	provides = linux-headers=6.17.0.1012_12
+	depends = linux-dgx-spark=7.3.0.1003_3_26_04_1-1
+	depends = libelf
+	depends = pahole
+	depends = zlib
+	depends = zstd
+	provides = linux-headers=7.3.0.1003_3_26_04_1

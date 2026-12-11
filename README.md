@@ -6,14 +6,15 @@ Arch Linux kernel package for the NVIDIA DGX Spark (GB10 Grace-Blackwell).
 
 This project builds on the work of others:
 
-- **[graham33/nixos-dgx-spark](https://github.com/graham33/nixos-dgx-spark)** — did the hard work of reverse-engineering NVIDIA's kernel config requirements from their Debian package annotations and validating them on real hardware. Our config generation pipeline directly consumes their NixOS kernel config delta.
-- **[NVIDIA / Canonical](https://launchpad.net/ubuntu/+source/linux-nvidia-6.17)** — the kernel source itself comes from NVIDIA's Ubuntu kernel fork published on Launchpad, which includes patches for ConnectX-7 networking and Grace-Blackwell SoC support not yet in mainline Linux.
+- **[graham33/nixos-dgx-spark](https://github.com/graham33/nixos-dgx-spark)** — did the hard work of reverse-engineering NVIDIA's kernel config requirements from their Debian package annotations and validating them on real hardware. Their work inspired this project and shaped the Arch overlays; the build now consumes NVIDIA's annotations directly.
+- **[NVIDIA / Canonical](https://launchpad.net/ubuntu/+source/linux-nvidia-7.3)** — the kernel source itself comes from NVIDIA's Ubuntu kernel fork published on Launchpad, which includes patches for ConnectX-7 networking and Grace-Blackwell SoC support not yet in mainline Linux.
 - **[linux-cachyos](https://github.com/CachyOS/linux-cachyos)** — PKGBUILD structure and packaging patterns used as a reference for the Arch kernel package layout.
 
 ---
 
-Builds NVIDIA's custom kernel with the DGX Spark config. The kernel version
-is auto-detected from nixos-dgx-spark and fetched from Launchpad.
+Builds NVIDIA's custom kernel with the DGX Spark config. The source package
+is pinned in `configs/version.env` and fetched from Launchpad; both 4K and
+64K configs are generated from NVIDIA's Debian annotations.
 
 ## Why this exists
 
@@ -45,8 +46,8 @@ are incremental — only changed files recompile.
 Individual steps can be run separately:
 
 ```bash
-./build.sh download   # only download sources to cache/
-./build.sh config     # download + generate configs/config.aarch64
+./build.sh download   # only download pinned sources to cache/
+./build.sh config     # download + generate 4K/64K configs
 ./build.sh pkg        # only run makepkg (config must already exist)
 ```
 
@@ -76,7 +77,8 @@ docker volume rm dgx-spark-builddir
 If you're on an aarch64 Arch machine, you can build directly:
 
 ```bash
-./scripts/gen-config.sh          # generate configs/config.aarch64
+./build.sh download              # fetch pinned Launchpad sources
+./scripts/gen-config.sh          # generate 4K and 64K configs
 makepkg -s --noconfirm           # build the packages
 ```
 
@@ -98,20 +100,25 @@ pacman's `initramfs` hook runs `mkinitcpio` automatically.
 ## How it works
 
 ```
-nixos-dgx-spark/kernel-configs/  →  scripts/apply-nix-config.ts
-      (NixOS config delta)                    ↓
-                                    ARM64 defconfig + delta
+Launchpad linux-nvidia-7.3 (pinned)
+                  ↓
+        NVIDIA Debian diff
+                  ↓
+     NVIDIA Debian annotations
+                                            ↓
+                        Arch/DGX Spark config overrides
                                               ↓
                                     make olddefconfig
                                               ↓
-                                    configs/config.aarch64
-                                              ↓
-                                         PKGBUILD
+                                    configs/config.aarch64 + config.aarch64-64k
+                                            ↓
+                                        PKGBUILD
 ```
 
-The NixOS repo generates a terse config containing only options that differ from
-upstream defaults, reducing noise by ~82%. We parse that delta and apply it on
-top of the ARM64 defconfig using the kernel's own `scripts/config` tool.
+The 4K and 64K configs both come from NVIDIA's own annotations. A small local
+overlay adds archiso boot support, DGX Spark hardware options, and Arch build
+settings. `scripts/gen-config.sh` uses the kernel's `scripts/config` tool and
+`olddefconfig` to produce the final files.
 
 ## Contributing
 
