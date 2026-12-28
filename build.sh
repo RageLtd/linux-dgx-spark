@@ -5,12 +5,13 @@
 # config generation and package build inside a native aarch64 container.
 #
 # Usage:
-#   ./build.sh              # full build (download + container + config + packages)
+#   ./build.sh              # full build of the 4K kernel and headers (default)
 #   ./build.sh download     # only download sources to cache/
-#   ./build.sh config       # download + container + generate configs/config.aarch64
-#   ./build.sh pkg          # only run makepkg (config must already exist)
+#   ./build.sh config       # download + container + generate both kernel configs
+#   ./build.sh pkg          # package using existing configs
 #   ./build.sh -f           # force rebuild (overwrite existing packages)
 #   ./build.sh -p 64k       # build the 64K page-size variant (linux-dgx-spark-64k)
+#   ./build.sh -p both      # build 4K, then 64K, with headers for each
 #
 # Prerequisites: Docker (with linux/arm64 support, e.g. Apple Silicon)
 
@@ -35,14 +36,14 @@ while getopts "fp:" opt; do
   case "$opt" in
     f) FORCE="-f" ;;
     p) PAGESIZE="$OPTARG" ;;
-    *) echo "Usage: $0 [-f] [-p 4k|64k] [all|config|pkg|download]"; exit 1 ;;
+    *) echo "Usage: $0 [-f] [-p 4k|64k|both] [all|config|pkg|download]"; exit 1 ;;
   esac
 done
 shift $((OPTIND - 1))
 
 case "$PAGESIZE" in
-  4k|64k) ;;
-  *) echo "ERROR: -p must be 4k or 64k (got: ${PAGESIZE})" >&2; exit 1 ;;
+  4k|64k|both) ;;
+  *) echo "ERROR: -p must be 4k, 64k, or both (got: ${PAGESIZE})" >&2; exit 1 ;;
 esac
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -111,6 +112,16 @@ gen_config() {
 }
 
 build_packages() {
+  if [[ "$PAGESIZE" == "both" ]]; then
+    PAGESIZE=4k build_variant
+    PAGESIZE=64k build_variant
+  else
+    build_variant
+  fi
+}
+
+build_variant() {
+  log "Building $PAGESIZE kernel and headers..."
   local _config="${REPO_DIR}/configs/config.aarch64"
   [[ "$PAGESIZE" == "64k" ]] && _config="${REPO_DIR}/configs/config.aarch64-64k"
   if [[ ! -f "$_config" ]]; then
@@ -190,7 +201,7 @@ case "$cmd" in
     build_packages
     ;;
   *)
-    echo "Usage: $0 [-f] [all|config|pkg|download]"
+    echo "Usage: $0 [-f] [-p 4k|64k|both] [all|config|pkg|download]"
     exit 1
     ;;
 esac

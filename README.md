@@ -31,33 +31,34 @@ kernel lacks the necessary patches. This package brings that kernel to Arch Linu
 ### Prerequisites
 
 - Docker with `linux/arm64` support (Apple Silicon runs this natively)
-- Or a native aarch64 Linux machine
+- Or Arch Linux ARM running natively on aarch64
 
-### Quick build (recommended)
+### Docker build (recommended)
+
+Choose one command. Each selected kernel comes with its matching headers.
 
 ```bash
-./build.sh
+./build.sh            # 4K only (default)
+./build.sh -p 64k     # 64K only
+./build.sh -p both    # 4K, then 64K
 ```
 
-This handles everything: downloads sources to `cache/`, builds the Docker
-container, generates the kernel config, and runs `makepkg`. Subsequent runs
-are incremental — only changed files recompile.
+With `-p both`, the script fetches the sources once, builds one Docker image,
+and generates both configs in a single pass. It runs `makepkg` once per
+variant. Use `./build.sh -f -p both` to overwrite existing packages.
 
-Individual steps can be run separately:
+You can also run individual steps.
 
 ```bash
-./build.sh download   # only download pinned sources to cache/
-./build.sh config     # download + generate 4K/64K configs
-./build.sh pkg        # only run makepkg (config must already exist)
+./build.sh download     # fetch pinned sources into cache/ without Docker
+./build.sh config       # download and generate both configs
+./build.sh pkg          # package 4K using the existing config
+./build.sh -p both pkg  # package both using the existing configs
 ```
 
 ### 64K page-size variant
 
-```bash
-./build.sh -p 64k
-```
-
-Builds `linux-dgx-spark-64k` — the same kernel with 64K pages, mirroring the
+`linux-dgx-spark-64k` is the same kernel with 64K pages, mirroring the
 `kernel-64k` variant Red Hat ships for the GB10. NVIDIA recommends 64K pages
 for Grace-class unified memory throughput, at the cost of higher memory
 overhead and possible breakage in userspace that assumes 4K pages (some
@@ -74,18 +75,30 @@ docker volume rm dgx-spark-builddir
 
 ### Native aarch64 build (no Docker)
 
-If you're on an aarch64 Arch machine, you can build directly:
+Run these commands from the repository root as a regular user. The download
+step and config generator only need to run once for both variants.
 
 ```bash
-./build.sh download              # fetch pinned Launchpad sources
-./scripts/gen-config.sh          # generate 4K and 64K configs
-makepkg -s --noconfirm           # build the packages
+sudo pacman -S --needed base-devel python bc pahole
+./build.sh download
+bash scripts/gen-config.sh
+```
+
+Each `makepkg` invocation builds one variant. Run either line or both in
+sequence. These commands reuse the source cache and keep separate build
+trees under `.build/`. Omitting `_PAGESIZE` selects 4K.
+
+```bash
+SRCDEST="$PWD/cache" BUILDDIR="$PWD/.build" _PAGESIZE=4k makepkg -s
+SRCDEST="$PWD/cache" BUILDDIR="$PWD/.build" _PAGESIZE=64k makepkg -s
 ```
 
 ### Output
 
-- `linux-dgx-spark-<ver>-aarch64.pkg.tar.xz` — kernel + modules
-- `linux-dgx-spark-headers-<ver>-aarch64.pkg.tar.xz` — headers for DKMS/module builds
+| Page size | Kernel and modules | Headers |
+| --- | --- | --- |
+| 4K | `linux-dgx-spark` | `linux-dgx-spark-headers` |
+| 64K | `linux-dgx-spark-64k` | `linux-dgx-spark-64k-headers` |
 
 ### Install on the Spark
 
